@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Shopora"
+description = "A full-stack online shop with searchable products, customer accounts, wishlists, cart and cash-on-delivery checkout, backed by live inventory and orders in PostgreSQL, plus an admin dashboard."
+version = "1.0.0"
+id = "frontend"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 23636
+
+[services.development]
+run = "pnpm --filter @workspace/shopora run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/shopora", "run", "build" ]
+serve = "static"
+publicDir = "frontend/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "23636"
+BASE_PATH = "/"

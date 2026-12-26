@@ -1,0 +1,204 @@
+# Project: Shopora – Full-Stack E-commerce Website
+
+Act as a professional full-stack developer and UI/UX designer. Build a modern, creative, colorful, responsive, and fully functional e-commerce website called **Shopora** using the MERN stack.
+
+## 1. Technology Stack
+- Frontend: React.js, TypeScript, Vite, Tailwind CSS.
+- Backend: Node.js and Express.js.
+- Database: MongoDB with Mongoose.
+- State Management: Redux Toolkit.
+- API Integration: Axios and REST APIs.
+- Authentication: JWT and bcrypt.
+- Icons: Lucide React.
+- Animations: Framer Motion.
+- Charts: Recharts.
+- Image Storage: Cloudinary.
+
+## 2. UI/UX Design
+
+Create a premium, modern, creative, and colorful shopping experience.
+
+Design requirements:
+- Vibrant colors with a clean background.
+- Attractive product cards and promotional banners.
+- Modern typography and smooth animations.
+- Responsive desktop, tablet and mobile layouts.
+- Beautiful navigation bar and footer.
+- Consistent spacing, shadows and rounded corners.
+- Professional loading states and notifications.
+
+Avoid generic templates. Make the website look like a real commercial shopping platform.
+
+## 3. Customer Website Pages
+
+**Homepage**
+- Hero section and promotional banners.
+- Featured categories.
+- Trending and best-selling products.
+- New arrivals and special offers.
+- Customer testimonials.
+- Newsletter and footer.
+
+**Product Listing**
+- Product search.
+- Category and price filters.
+- Brand and rating filters.
+- Sorting by price, popularity and newest.
+- Pagination.
+
+**Product Details**
+- Product image gallery.
+- Description and pricing.
+- Discount information.
+- Size and color selection.
+- Stock availability.
+- Ratings and reviews.
+- Add to cart and wishlist.
+
+**Shopping Cart and Checkout**
+- Add, remove and update products.
+- Quantity management.
+- Coupon codes and discount calculations.
+- Shipping charges.
+- Shipping address.
+- Order summary.
+- Payment options.
+
+**User Account**
+- Registration and login.
+- Profile management.
+- Password management.
+- Order history.
+- Order tracking.
+- Wishlist.
+- Saved addresses.
+
+## 4. Authentication and Security
+
+Implement:
+- User registration and login.
+- JWT-based authentication.
+- Password hashing with bcrypt.
+- Forgot and reset password.
+- Protected routes.
+- Customer and admin roles.
+- Input validation.
+- Secure API endpoints.
+- Rate limiting and appropriate security middleware.
+
+## 5. Payment Integration
+
+Support:
+- eSewa.
+- Khalti.
+- Cash on Delivery.
+- Stripe as an optional international payment method.
+
+Implement proper server-side payment verification. Do not simulate successful payments or trust frontend payment responses.
+
+## 6. Admin Dashboard
+
+Create a separate, professional admin dashboard with:
+
+- Revenue and sales statistics.
+- Total orders and customers.
+- Product and category management.
+- Add, edit and delete products.
+- Product image uploads.
+- Inventory and stock management.
+- Order management and status updates.
+- Customer management.
+- Coupon and discount management.
+- Review management.
+- Monthly sales and revenue charts.
+- Exportable reports.
+
+Use real database data for all statistics.
+
+## 7. MongoDB Database
+
+Create properly structured Mongoose models for:
+
+- Users
+- Products
+- Categories
+- Orders
+- Cart
+- Wishlist
+- Reviews
+- Coupons
+- Payments
+- Inventory Logs
+
+Include appropriate validation, relationships, timestamps and indexes.
+
+## 8. Backend REST APIs
+
+Create organized REST APIs for:
+- Authentication.
+- Products and categories.
+- Shopping cart.
+- Wishlist.
+- Checkout and orders.
+- Payments.
+- Reviews and ratings.
+- Coupons.
+- Admin dashboard.
+- Analytics and reports.
+
+Use controllers, routes, services, models and middleware to maintain clean architecture.
+
+## 9. Project Structure
+
+Organize the project into two main folders:
+
+**client/**
+- components
+- pages
+- features
+- services
+- hooks
+- store
+- routes
+- assets
+- utils
+
+**server/**
+- config
+- controllers
+- models
+- routes
+- middleware
+- services
+- validators
+- utils
+
+Include environment configuration, README documentation and API testing.
+
+## 10. Final Requirements
+
+- All buttons and forms must work.
+- Connect React frontend with Express backend.
+- Perform real MongoDB CRUD operations.
+- Implement complete shopping and checkout workflows.
+- Use responsive and reusable components.
+- Implement proper error handling and validation.
+- Protect customer and admin routes.
+- Prevent incorrect inventory updates and duplicate orders.
+- Use real data instead of hardcoded dashboard statistics.
+- Optimize performance and security.
+
+## Development Approach
+
+Build the application step by step:
+
+1. Set up the MERN project architecture.
+2. Design and implement the complete frontend.
+3. Develop backend APIs and MongoDB models.
+4. Implement authentication and authorization.
+5. Connect all frontend features to backend APIs.
+6. Integrate payment gateways.
+7. Develop the admin dashboard.
+8. Test and fix all functionality.
+
+**Final Goal:** Deliver a complete, professional, production-style e-commerce website with an attractive UI, functional shopping experience, secure backend, MongoDB integration, payment processing and a fully operational admin dashboard. Do not create just a static frontend prototype.

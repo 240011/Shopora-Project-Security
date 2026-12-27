@@ -129,4 +129,19 @@ app.use("/api/auth/mfa", mfaLimiter);
 app.use("/api", csrfProtection);
 app.use("/api", router);
 
+app.use(
+  (
+    error: unknown,
+    _request: express.Request,
+    response: express.Response,
+    _next: express.NextFunction,
+  ) => {
+    logger.error({ err: error }, "Unhandled application error");
+
+    response.status(500).json({
+      error: "Internal server error.",
+    });
+  },
+);
+
 export default app;

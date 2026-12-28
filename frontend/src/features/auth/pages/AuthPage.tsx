@@ -24,10 +24,11 @@ export function AuthPage({ register = false }: AuthPageProps) {
 
   const verifyMfa = async () => {
     setMfaError('');
+    const csrfToken = document.cookie.match(/(?:^|; )shopora_csrf=([^;]+)/)?.[1] || '';
     const res = await fetch('/api/auth/mfa/verify', {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken },
       body: JSON.stringify({ code: mfaCode }),
     });
     const data = await res.json().catch(() => ({}));

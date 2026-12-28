@@ -70,7 +70,6 @@ const dummyPasswordHash =
 
 async function recordLoginResult(
   request: Request,
-  email: string,
   success: boolean,
   mfaRequired: boolean,
   reason?: string,
@@ -79,7 +78,6 @@ async function recordLoginResult(
     request,
     success ? "auth.login.success" : "auth.login.failure",
     {
-      email,
       mfaRequired,
       reason,
     },
@@ -151,7 +149,7 @@ router.post("/auth/login", async (request, response): Promise<void> => {
       : await verifyPassword(parsed.data.password, dummyPasswordHash);
 
   if (!user || !passwordValid) {
-    await recordLoginResult(request, email, false, false, "invalid_credentials");
+    await recordLoginResult(request, false, false, "invalid_credentials");
     response.status(401).json({ error: "Email or password is incorrect." });
     return;
   }
@@ -162,13 +160,13 @@ router.post("/auth/login", async (request, response): Promise<void> => {
   if (mfaEnabled) {
     const session = shoporaSession(request);
     session.mfaLoginPending = { userId: user.id, at: Date.now() };
-    await recordLoginResult(request, email, true, true, "mfa_required");
+    await recordLoginResult(request, true, true, "mfa_required");
     response.status(202).json({ mfaRequired: true, userId: user.id });
     return;
   }
 
   await establishSession(request, user.id, user.role as ShoporaRole);
-  await recordLoginResult(request, email, true, false);
+  await recordLoginResult(request, true, false);
   response.json(LoginResponse.parse({ user: publicUser(user) }));
 });
 

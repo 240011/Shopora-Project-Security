@@ -100,22 +100,40 @@ app.use(
   }),
 );
 
-const authLimiter = rateLimit({
+const loginIpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,
   standardHeaders: "draft-8",
   legacyHeaders: false,
-  message: { error: "Too many attempts. Please wait and try again." },
+  message: { error: "Too many login attempts. Please wait and try again." },
+});
+
+const loginAccountLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
   keyGenerator: (request) => {
     const email = request.body?.email;
-    if (typeof email === "string" && email.trim()) {
-      return `auth:${email.trim().toLowerCase()}`;
-    }
-    return ipKeyGenerator(request.ip ?? "unknown");
+
+    return typeof email === "string" && email.trim()
+      ? `auth:${email.trim().toLowerCase()}`
+      : "auth:missing-email";
   },
+  message: { error: "Too many login attempts for this account. Please wait and try again." },
 });
-app.use("/api/auth/login", authLimiter);
-app.use("/api/auth/register", authLimiter);
+
+const registrationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "Too many registration attempts. Please wait and try again." },
+});
+
+app.use("/api/auth/login", loginIpLimiter);
+app.use("/api/auth/login", loginAccountLimiter);
+app.use("/api/auth/register", registrationLimiter);
 
 const mfaLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -124,6 +142,7 @@ const mfaLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: "Too many MFA attempts. Please wait and try again." },
 });
+
 app.use("/api/auth/mfa", mfaLimiter);
 
 app.use("/api", csrfProtection);

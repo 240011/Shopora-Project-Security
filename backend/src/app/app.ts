@@ -70,7 +70,7 @@ app.use(
   session({
     store: new PgSessionStore({
       pool,
-      createTableIfMissing: true,
+      createTableIfMissing: false,
       tableName: "shopora_sessions",
       ttl: sessionMaxAgeSeconds,
       pruneSessionInterval: 60,

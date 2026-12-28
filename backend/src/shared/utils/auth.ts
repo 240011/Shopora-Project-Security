@@ -264,18 +264,40 @@ export function publicUser(user: {
   } as const;
 }
 
+const sensitiveAuditFields = new Set([
+  "email",
+  "phone",
+  "password",
+  "passwordHash",
+  "token",
+  "accessToken",
+  "refreshToken",
+  "resetToken",
+  "secret",
+  "authorization",
+  "cookie",
+]);
+
 export function auditLog(
   request: Request | undefined,
   event: string,
   details: Record<string, unknown> = {},
 ): void {
+  const safeDetails = Object.fromEntries(
+    Object.entries(details).filter(
+      ([key]) => !sensitiveAuditFields.has(key),
+    ),
+  );
+
   const base: Record<string, unknown> = {
+    ...safeDetails,
     event,
-    ...details,
   };
+
   if (request) {
     base.ip = request.ip;
     base.userId = request.shoporaUser?.id;
   }
+
   logger.info(base);
 }

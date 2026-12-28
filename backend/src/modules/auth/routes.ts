@@ -296,53 +296,61 @@ router.post(
   "/auth/mfa/verify",
   requireMfaLogin,
   async (request, response): Promise<void> => {
-    const parsed = verifyMfaBody.safeParse(request.body);
-    if (!parsed.success) {
-      response.status(400).json({ error: parsed.error.message });
-      return;
-    }
-
-    const loginSession = shoporaSession(request);
-    const { userId } = loginSession.mfaLoginPending!;
-    const [user] = await db
-      .select()
-      .from(usersTable)
-      .where(eq(usersTable.id, userId))
-      .limit(1);
-    if (!user) {
-      response.status(401).json({ error: "Your session has expired." });
-      return;
-    }
-
-    const factor = await getMfaFactor(userId);
-    let valid = false;
-    if (factor?.encryptedSecret) {
-      const result = verifyTotpToken(factor.encryptedSecret, parsed.data.code, factor.lastTotpTimeStep);
-      valid = result.valid;
-      if (valid && result.timeStep != null) {
-        await recordTotpTimeStep(userId, result.timeStep);
+    try {
+      const parsed = verifyMfaBody.safeParse(request.body);
+      if (!parsed.success) {
+        response.status(400).json({ error: parsed.error.message });
+        return;
       }
-    }
-    if (!valid && factor) {
-      valid = await consumeRecoveryCode(userId, parsed.data.code);
-    }
 
-    if (!valid) {
-      auditLog(request, "auth.mfa.login_failure", { userId });
-      response.status(401).json({ error: "Invalid verification code." });
-      return;
-    }
+      const loginSession = shoporaSession(request);
+      const { userId } = loginSession.mfaLoginPending!;
+      const [user] = await db
+        .select()
+        .from(usersTable)
+        .where(eq(usersTable.id, userId))
+        .limit(1);
+      if (!user) {
+        response.status(401).json({ error: "Your session has expired." });
+        return;
+      }
 
-    await establishSession(request, user.id, user.role as ShoporaRole);
-    const verifiedSession = shoporaSession(request);
-    verifiedSession.mfaVerified = true;
-    auditLog(request, "auth.login.success", { userId, mfaRequired: true, mfaCompleted: true });
-    const factorAfter = await getMfaFactor(user.id);
-    response.json(
-      LoginResponse.parse(
-        publicUser({ ...user, mfaEnabled: Boolean(factorAfter?.enabled) }),
-      ),
-    );
+      const factor = await getMfaFactor(userId);
+      let valid = false;
+      if (factor?.encryptedSecret) {
+        try {
+          const result = verifyTotpToken(factor.encryptedSecret, parsed.data.code, factor.lastTotpTimeStep);
+          valid = result.valid;
+          if (valid && result.timeStep != null) {
+            await recordTotpTimeStep(userId, result.timeStep);
+          }
+        } catch {
+          valid = false;
+        }
+      }
+      if (!valid && factor) {
+        valid = await consumeRecoveryCode(userId, parsed.data.code);
+      }
+
+      if (!valid) {
+        auditLog(request, "auth.mfa.login_failure", { userId });
+        response.status(401).json({ error: "Invalid verification code." });
+        return;
+      }
+
+      await establishSession(request, user.id, user.role as ShoporaRole);
+      const verifiedSession = shoporaSession(request);
+      verifiedSession.mfaVerified = true;
+      auditLog(request, "auth.login.success", { userId, mfaRequired: true, mfaCompleted: true });
+      const factorAfter = await getMfaFactor(user.id);
+      response.json(
+        LoginResponse.parse(
+          publicUser({ ...user, mfaEnabled: Boolean(factorAfter?.enabled) }),
+        ),
+      );
+    } catch {
+      response.status(500).json({ error: "Unable to complete verification." });
+    }
   },
 );
 

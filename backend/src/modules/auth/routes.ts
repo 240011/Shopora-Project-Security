@@ -36,6 +36,7 @@ import {
   verifyPassword,
   validatePasswordPolicy,
 } from "../../shared/utils/auth";
+import { logger } from "../../config/logger";
 import {
   consumeRecoveryCode,
   encrypt,
@@ -348,7 +349,8 @@ router.post(
           publicUser({ ...user, mfaEnabled: Boolean(factorAfter?.enabled) }),
         ),
       );
-    } catch {
+    } catch (err) {
+      logger.error({ err }, "MFA verification failed");
       response.status(500).json({ error: "Unable to complete verification." });
     }
   },

@@ -9,7 +9,7 @@ import { decrypt, encrypt } from "./encryption";
 export { decrypt, encrypt };
 
 export const recoveryCodeCount = 8;
-export const mfaVerificationWindowMs = 5 * 60 * 1000;
+export const mfaVerificationWindowMs = 30 * 60 * 1000;
 
 export interface TotpSecret {
   secret: string;

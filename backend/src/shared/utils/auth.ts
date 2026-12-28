@@ -30,7 +30,7 @@ declare global {
 }
 
 const cookieName = "shopora_session";
-const mfaVerificationWindowMs = 5 * 60 * 1000;
+const mfaVerificationWindowMs = 30 * 60 * 1000;
 
 function shoporaSession(request: Request): ShoporaSessionFields {
   return request.session as unknown as ShoporaSessionFields;

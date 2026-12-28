@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useLocation } from 'wouter';
-import { useRegister, useLogin } from '@workspace/api-client-react';
+import { useRegister, useLogin, useGetCurrentUser } from '@workspace/api-client-react';
 import { ArrowRight, Sparkles, CircleUserRound, LockKeyhole } from 'lucide-react';
 import { Shell } from '@/features/shared/components/Shell';
 import { Button } from '@/features/shared/components/UI';
@@ -14,6 +14,7 @@ interface AuthPageProps {
 export function AuthPage({ register = false }: AuthPageProps) {
   const registerAction = useRegister();
   const loginAction = useLogin();
+  useGetCurrentUser(); // Ensures CSRF cookie is set before form submission
   const [mfaStep, setMfaStep] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaError, setMfaError] = useState('');

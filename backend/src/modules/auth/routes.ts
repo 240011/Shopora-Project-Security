@@ -26,7 +26,6 @@ import {
   auditLog,
   clearSession,
   establishSession,
-  regeneratePreservingCsrf,
   hashPassword,
   publicUser,
   requireAuth,
@@ -160,7 +159,6 @@ router.post("/auth/login", async (request, response): Promise<void> => {
   const mfaEnabled = Boolean(factor?.enabled);
 
   if (mfaEnabled) {
-    await regeneratePreservingCsrf(request);
     const session = shoporaSession(request);
     session.mfaLoginPending = { userId: user.id, at: Date.now() };
     await recordLoginResult(request, email, true, true, "mfa_required");
@@ -243,7 +241,6 @@ router.post(
         },
       });
 
-    await regeneratePreservingCsrf(request);
     const setupSession = shoporaSession(request);
     setupSession.mfaSetupPending = { userId, at: Date.now() };
 

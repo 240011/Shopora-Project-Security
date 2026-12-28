@@ -28,6 +28,23 @@ export function Account() {
   const refresh = () => { };
   const [tab, setTab] = useState('orders');
   const [notice, setNotice] = useState('');
+  const [mfaQr, setMfaQr] = useState('');
+  const [mfaRecovery, setMfaRecovery] = useState<string[]>([]);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaStatus, setMfaStatus] = useState('');
+  const csrfToken = document.cookie.match(/(?:^|; )shopora_csrf=([^;]+)/)?.[1] || '';
+  const enableMfa = async () => {
+    const res = await fetch('/api/auth/mfa/enable', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': csrfToken } });
+    const data = await res.json();
+    if (res.ok) { setMfaQr(data.qrCode); setMfaRecovery(data.recoveryCodes || []); setMfaStatus('Scan the QR code, then enter a code to confirm.'); }
+    else setMfaStatus(data.error || 'Failed to start MFA setup.');
+  };
+  const confirmMfa = async () => {
+    const res = await fetch('/api/auth/mfa/confirm-enable', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify({ code: mfaCode }) });
+    const data = await res.json();
+    if (res.ok) { setMfaStatus('MFA enabled.'); setMfaQr(''); setMfaRecovery([]); setMfaCode(''); }
+    else setMfaStatus(data.error || 'Invalid code.');
+  };
 
   if (userLoading) return <Shell><div className="wrap account-page"><State loading /></div></Shell>;
   if (!user) return (
@@ -116,6 +133,19 @@ export function Account() {
               <Input label="New password" name="newPassword" type="password" required minLength={8} />
               <Button type="submit" disabled={password.isPending}>Update password <LockKeyhole size={15} /></Button>
             </form>
+            <div className="profile-card">
+              <h2>Multi-factor authentication</h2>
+              <p>{mfaStatus || 'Add an extra layer of security to your account.'}</p>
+              {!mfaQr && <Button onClick={enableMfa}>Enable MFA</Button>}
+              {mfaQr && (
+                <div>
+                  <img src={mfaQr} alt="MFA QR code" style={{ width: 180, height: 180 }} />
+                  <p>Recovery codes: {mfaRecovery.join(', ')}</p>
+                  <Input label="Verification code" value={mfaCode} onChange={e => setMfaCode(e.target.value)} />
+                  <Button onClick={confirmMfa}>Confirm</Button>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </section>

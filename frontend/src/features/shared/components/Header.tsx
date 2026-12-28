@@ -6,13 +6,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { cx } from '@/features/shared/lib/utils';
 
 export function Header() {
-  const [loc] = useLocation();
+  const [loc, setLoc] = useLocation();
   const [mobile, setMobile] = useState(false);
   const { data: user } = useGetCurrentUser();
   const { data: cart } = useGetCart({ query: { enabled: !!user, queryKey: ['cart'] } });
   const logout = useLogout();
   const qc = useQueryClient();
-  const refresh = () => qc.invalidateQueries();
+  const refresh = () => { qc.invalidateQueries(); setLoc('/'); };
 
   return (
     <>

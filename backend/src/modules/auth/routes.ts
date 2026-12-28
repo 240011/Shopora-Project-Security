@@ -345,9 +345,9 @@ router.post(
       auditLog(request, "auth.login.success", { userId, mfaRequired: true, mfaCompleted: true });
       const factorAfter = await getMfaFactor(user.id);
       response.json(
-        LoginResponse.parse(
-          publicUser({ ...user, mfaEnabled: Boolean(factorAfter?.enabled) }),
-        ),
+        LoginResponse.parse({
+          user: publicUser({ ...user, mfaEnabled: Boolean(factorAfter?.enabled) }),
+        }),
       );
     } catch (err) {
       logger.error({ err }, "MFA verification failed");

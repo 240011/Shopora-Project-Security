@@ -51,11 +51,33 @@ export function mockupPreviewPlugin(): Plugin {
     }));
   }
 
+  function escapeUnsafeChars(value: string): string {
+    return JSON.stringify(value).replace(
+      /[<>\u002F\u2028\u2029]/g,
+      (char) => {
+        switch (char) {
+          case "<":
+            return "\\u003C";
+          case ">":
+            return "\\u003E";
+          case "/":
+            return "\\u002F";
+          case "\u2028":
+            return "\\u2028";
+          case "\u2029":
+            return "\\u2029";
+          default:
+            return char;
+        }
+      },
+    );
+  }
+
   function generateSource(components: Array<DiscoveredComponent>): string {
     const entries = components
       .map(
         (c) =>
-          `  ${JSON.stringify(c.globKey)}: () => import(${JSON.stringify(c.importPath)})`,
+          `  ${escapeUnsafeChars(c.globKey)}: () => import(${escapeUnsafeChars(c.importPath)})`,
       )
       .join(",\n");
 
@@ -87,13 +109,19 @@ export function mockupPreviewPlugin(): Plugin {
 
     refreshInFlight = true;
     let changed = false;
+
     try {
       const components = await discoverComponents();
       const newSource = generateSource(components);
+
       if (newSource !== currentSource) {
         currentSource = newSource;
         const generatedModuleAbsPath = getGeneratedModuleAbsPath();
-        mkdirSync(path.dirname(generatedModuleAbsPath), { recursive: true });
+
+        mkdirSync(path.dirname(generatedModuleAbsPath), {
+          recursive: true,
+        });
+
         writeFileSync(generatedModuleAbsPath, currentSource);
         changed = true;
       }
@@ -164,6 +192,7 @@ export function mockupPreviewPlugin(): Plugin {
           if (res.statusCode === 404 && shouldAutoRescan(pathname)) {
             void refresh();
           }
+
           return originalEnd(...args);
         }) as typeof res.end;
 

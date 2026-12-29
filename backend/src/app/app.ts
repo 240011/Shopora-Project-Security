@@ -135,6 +135,18 @@ app.use("/api/auth/login", loginIpLimiter);
 app.use("/api/auth/login", loginAccountLimiter);
 app.use("/api/auth/register", registrationLimiter);
 
+const passwordChangeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    error: "Too many password change attempts. Please wait and try again.",
+  },
+});
+
+app.use("/api/account/password", passwordChangeLimiter);
+
 const mfaLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,

@@ -1,7 +1,19 @@
 import argon2 from "argon2";
+import { randomBytes, createHash } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { eq } from "drizzle-orm";
-import { db, usersTable } from "@workspace/db";
+import { db, refreshTokensTable, usersTable } from "@workspace/db";
+import {
+  accessTokenMaxAgeMs,
+  preAuthTokenMaxAgeMs,
+  refreshTokenMaxAgeMs,
+  signAccessToken,
+  signPreAuthToken,
+  signRefreshToken,
+  verifyAccessToken,
+  verifyPreAuthToken,
+  verifyRefreshToken,
+} from "./jwt";
 import { logger } from "../../config/logger";
 
 export type ShoporaRole = "customer" | "admin";
@@ -12,15 +24,6 @@ export type ShoporaPrincipal = {
   mfaVerified: boolean;
 };
 
-export interface ShoporaSessionFields {
-  userId?: number;
-  role?: ShoporaRole;
-  mfaVerified?: boolean;
-  sessionVersion?: number;
-  mfaLoginPending?: { userId: number; at: number };
-  mfaSetupPending?: { userId: number; at: number };
-}
-
 declare global {
   namespace Express {
     interface Request {
@@ -29,14 +32,82 @@ declare global {
   }
 }
 
-const cookieName = "shopora_session";
-const mfaVerificationWindowMs = 30 * 60 * 1000;
+export const accessCookieName = "shopora_access";
+export const refreshCookieName = "shopora_refresh";
+export const preAuthCookieName = "shopora_preauth";
 
-function shoporaSession(request: Request): ShoporaSessionFields {
-  return request.session as unknown as ShoporaSessionFields;
+export function isProduction(): boolean {
+  return process.env.NODE_ENV === "production";
 }
 
-export { shoporaSession };
+function baseCookieOptions() {
+  return {
+    httpOnly: true,
+    secure: isProduction(),
+    sameSite: "lax" as const,
+    path: "/",
+  } as const;
+}
+
+function clearCookie(response: Response, name: string): void {
+  const secure = isProduction();
+  const variants: Record<string, unknown>[] = [
+    { path: "/", sameSite: "lax", secure },
+    { path: "/" },
+  ];
+  for (const variant of variants) {
+    response.clearCookie(name, variant);
+  }
+  response.cookie(name, "", {
+    path: "/",
+    httpOnly: true,
+    secure,
+    sameSite: "lax",
+    maxAge: 0,
+    expires: new Date(0),
+  });
+}
+
+export function setAuthCookies(
+  response: Response,
+  accessToken: string,
+  refreshToken: string,
+): void {
+  const base = baseCookieOptions();
+  response.cookie(accessCookieName, accessToken, {
+    ...base,
+    maxAge: accessTokenMaxAgeMs,
+  });
+  response.cookie(refreshCookieName, refreshToken, {
+    ...base,
+    maxAge: refreshTokenMaxAgeMs,
+  });
+}
+
+export function setPreAuthCookie(response: Response, token: string): void {
+  response.cookie(preAuthCookieName, token, {
+    ...baseCookieOptions(),
+    maxAge: preAuthTokenMaxAgeMs,
+  });
+}
+
+export function clearPreAuthCookie(response: Response): void {
+  clearCookie(response, preAuthCookieName);
+}
+
+export function clearAccessAndRefreshCookies(response: Response): void {
+  clearCookie(response, accessCookieName);
+  clearCookie(response, refreshCookieName);
+}
+
+export function clearAuthCookies(response: Response): void {
+  clearCookie(response, accessCookieName);
+  clearCookie(response, refreshCookieName);
+  clearCookie(response, preAuthCookieName);
+  clearCookie(response, "shopora_session");
+  response.clearCookie("shopora_csrf", { path: "/", sameSite: "lax", secure: isProduction() });
+  response.clearCookie("shopora_csrf", { path: "/" });
+}
 
 export async function hashPassword(password: string): Promise<string> {
   return argon2.hash(password, {
@@ -89,71 +160,21 @@ export function validatePasswordPolicy(
   return null;
 }
 
-/**
- * Regenerate the session while preserving the CSRF token so the
- * `shopora_csrf` cookie stays consistent with the new session. Without this,
- * login/register (which regenerate the session) leave the cookie stale and the
- * next mutating request fails CSRF validation.
- */
-export function regeneratePreservingCsrf(request: Request): Promise<void> {
-  const csrfToken = (request.session as unknown as { csrfToken?: string }).csrfToken;
-  return new Promise<void>((resolve, reject) => {
-    request.session.regenerate((err) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      if (csrfToken !== undefined) {
-        (request.session as unknown as { csrfToken?: string }).csrfToken = csrfToken;
-      }
-      resolve();
-    });
-  });
-}
-
-export async function establishSession(
-  request: Request,
-  userId: number,
-  role: ShoporaRole,
-): Promise<void> {
-  await regeneratePreservingCsrf(request);
+async function loadUserById(userId: number) {
   const [user] = await db
-    .select({ sessionVersion: usersTable.sessionVersion })
+    .select({
+      id: usersTable.id,
+      role: usersTable.role,
+      sessionVersion: usersTable.sessionVersion,
+    })
     .from(usersTable)
     .where(eq(usersTable.id, userId))
     .limit(1);
-  const session = shoporaSession(request);
-  session.userId = userId;
-  session.role = role;
-  session.sessionVersion = user?.sessionVersion ?? 0;
-  session.mfaVerified = false;
-  request.shoporaUser = { id: userId, role, mfaVerified: false };
+  return user;
 }
 
-export function clearSession(request: Request, response: Response): Promise<void> {
-  return new Promise((resolve, reject) => {
-    request.session.destroy((err) => {
-      if (err) {
-        reject(err);
-        return;
-      }
-      const opts = {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax" as const,
-        path: "/",
-      };
-      // Clear with the exact attributes used when the cookie was set, plus a
-      // few common variants, to handle browsers/proxies that stored the cookie
-      // with slightly different attributes.
-      response.clearCookie(cookieName, opts);
-      response.clearCookie(cookieName, { ...opts, path: "/" });
-      response.clearCookie(cookieName, { path: "/" });
-      response.cookie(cookieName, "", { ...opts, maxAge: 0, expires: new Date(0) });
-      response.clearCookie("shopora_csrf", { path: "/", sameSite: "lax" as const, secure: process.env.NODE_ENV === "production" });
-      resolve();
-    });
-  });
+function isValidRole(role: string): role is ShoporaRole {
+  return role === "customer" || role === "admin";
 }
 
 export async function requireAuth(
@@ -161,26 +182,25 @@ export async function requireAuth(
   response: Response,
   next: NextFunction,
 ): Promise<void> {
-  const session = shoporaSession(request);
-  const userId = session.userId;
-  const role = session.role;
-  if (typeof userId !== "number" || typeof role !== "string") {
+  const token = request.cookies[accessCookieName];
+  if (!token) {
     response.status(401).json({ error: "Sign in to continue." });
     return;
   }
 
-  const [user] = await db
-    .select({ id: usersTable.id, role: usersTable.role, sessionVersion: usersTable.sessionVersion })
-    .from(usersTable)
-    .where(eq(usersTable.id, userId))
-    .limit(1);
-
-  if (!user || (user.role !== "customer" && user.role !== "admin")) {
+  const payload = await verifyAccessToken(token);
+  if (!payload) {
     response.status(401).json({ error: "Your session has expired." });
     return;
   }
 
-  if (session.sessionVersion !== user.sessionVersion || session.role !== user.role) {
+  const user = await loadUserById(payload.sub);
+  if (!user || !isValidRole(user.role)) {
+    response.status(401).json({ error: "Your session has expired." });
+    return;
+  }
+
+  if (payload.sv !== user.sessionVersion || payload.role !== user.role) {
     response.status(401).json({ error: "Your session has expired." });
     return;
   }
@@ -188,47 +208,65 @@ export async function requireAuth(
   request.shoporaUser = {
     id: user.id,
     role: user.role,
-    mfaVerified: Boolean(session.mfaVerified),
+    mfaVerified: false,
   };
   next();
 }
 
-export function requireMfaSetup(
+export async function requireMfaLogin(
   request: Request,
   response: Response,
   next: NextFunction,
-): void {
-  const session = shoporaSession(request);
-  const pending = session.mfaSetupPending;
-  const userId = request.shoporaUser?.id;
-  if (!pending?.userId || pending.userId !== userId) {
-    response.status(401).json({ error: "MFA setup session is required." });
-    return;
-  }
-  if (Date.now() - pending.at > mfaVerificationWindowMs) {
-    session.mfaSetupPending = undefined;
-    response.status(401).json({ error: "MFA setup session expired." });
-    return;
-  }
-  next();
-}
-
-export function requireMfaLogin(
-  request: Request,
-  response: Response,
-  next: NextFunction,
-): void {
-  const session = shoporaSession(request);
-  const pending = session.mfaLoginPending;
-  if (!pending?.userId) {
+): Promise<void> {
+  const token = request.cookies[preAuthCookieName];
+  if (!token) {
     response.status(401).json({ error: "MFA verification is required." });
     return;
   }
-  if (Date.now() - pending.at > mfaVerificationWindowMs) {
-    session.mfaLoginPending = undefined;
-    response.status(401).json({ error: "MFA verification session expired." });
+
+  const payload = await verifyPreAuthToken(token);
+  if (!payload || payload.purpose !== "mfa") {
+    response.status(401).json({ error: "MFA verification is required." });
     return;
   }
+
+  const user = await loadUserById(payload.sub);
+  if (!user || !isValidRole(user.role)) {
+    response.status(401).json({ error: "MFA verification is required." });
+    return;
+  }
+
+  request.shoporaUser = {
+    id: user.id,
+    role: user.role,
+    mfaVerified: false,
+  };
+  next();
+}
+
+export async function requireMfaSetup(
+  request: Request,
+  response: Response,
+  next: NextFunction,
+): Promise<void> {
+  const userId = request.shoporaUser?.id;
+  if (typeof userId !== "number") {
+    response.status(401).json({ error: "MFA setup session is required." });
+    return;
+  }
+
+  const token = request.cookies[preAuthCookieName];
+  if (!token) {
+    response.status(401).json({ error: "MFA setup session is required." });
+    return;
+  }
+
+  const payload = await verifyPreAuthToken(token);
+  if (!payload || payload.purpose !== "mfa-setup" || payload.sub !== userId) {
+    response.status(401).json({ error: "MFA setup session is required." });
+    return;
+  }
+
   next();
 }
 
@@ -300,4 +338,46 @@ export function auditLog(
   }
 
   logger.info(base);
+}
+
+/**
+ * Issue a fresh access + refresh token pair for a user and set the auth
+ * cookies. The refresh token is stored as a hash in `shopora_refresh_tokens`
+ * keyed by its JWT `jti` (the database row id) so it can be rotated and
+ * revoked.
+ */
+export async function issueAuthTokens(
+  response: Response,
+  user: { id: number; role: string; sessionVersion: number },
+): Promise<void> {
+  const rawRefreshToken = randomRefreshToken();
+  const tokenHash = hashToken(rawRefreshToken);
+  const [inserted] = await db
+    .insert(refreshTokensTable)
+    .values({
+      userId: user.id,
+      tokenHash,
+      expiresAt: new Date(Date.now() + refreshTokenMaxAgeMs),
+    })
+    .returning({ id: refreshTokensTable.id });
+
+  const accessToken = await signAccessToken({
+    sub: user.id,
+    role: user.role,
+    sv: user.sessionVersion,
+  });
+  const refreshToken = await signRefreshToken({
+    sub: user.id,
+    jti: String(inserted.id),
+  });
+
+  setAuthCookies(response, accessToken, refreshToken);
+}
+
+function randomRefreshToken(): string {
+  return randomBytes(32).toString("hex");
+}
+
+function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
 }

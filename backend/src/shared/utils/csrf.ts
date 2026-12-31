@@ -4,24 +4,21 @@ import { randomBytes } from "node:crypto";
 const cookieName = "shopora_csrf";
 const headerName = "x-csrf-token";
 
-function shoporaSession(request: Request): { csrfToken?: string } {
-  return request.session as unknown as { csrfToken?: string };
+function isProduction(): boolean {
+  return process.env.NODE_ENV === "production";
 }
 
 export function csrfProtection(request: Request, response: Response, next: NextFunction): void {
-  const session = shoporaSession(request);
-
-  if (!session.csrfToken) {
-    session.csrfToken = randomBytes(32).toString("hex");
+  let token = request.cookies[cookieName];
+  if (!token) {
+    token = randomBytes(32).toString("hex");
+    response.cookie(cookieName, token, {
+      httpOnly: false,
+      secure: isProduction(),
+      sameSite: "lax",
+      path: "/",
+    });
   }
-  const token = session.csrfToken;
-
-  response.cookie(cookieName, token, {
-    httpOnly: false,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-  });
 
   const method = request.method.toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
@@ -38,5 +35,5 @@ export function csrfProtection(request: Request, response: Response, next: NextF
 }
 
 export function getCsrfToken(request: Request): string | undefined {
-  return shoporaSession(request).csrfToken;
+  return request.cookies[cookieName];
 }

@@ -343,3 +343,22 @@ export const passwordResetTokensTable = pgTable(
     index("shopora_password_reset_user_idx").on(table.userId),
   ],
 );
+
+export const refreshTokensTable = pgTable(
+  "shopora_refresh_tokens",
+  {
+    id: serial("id").primaryKey(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => usersTable.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    replacedById: integer("replaced_by_id"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("shopora_refresh_token_hash_unique").on(table.tokenHash),
+    index("shopora_refresh_tokens_user_idx").on(table.userId),
+  ],
+);

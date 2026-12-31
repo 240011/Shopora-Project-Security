@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { Router, type IRouter, type Request } from "express";
 import z from "zod";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import {
   ChangePasswordBody,
   CreateAddressBody,
@@ -20,23 +21,31 @@ import {
   db,
   mfaFactorsTable,
   passwordResetTokensTable,
+  refreshTokensTable,
   usersTable,
 } from "@workspace/db";
 import {
   auditLog,
-  clearSession,
-  establishSession,
+  clearAuthCookies,
+  clearAccessAndRefreshCookies,
   hashPassword,
+  issueAuthTokens,
   publicUser,
   requireAuth,
   requireMfaLogin,
   requireMfaSetup,
-  shoporaSession,
+  refreshCookieName,
+  setPreAuthCookie,
+  clearPreAuthCookie,
   type ShoporaRole,
   verifyPassword,
   validatePasswordPolicy,
 } from "../../shared/utils/auth";
 import { logger } from "../../config/logger";
+import {
+  signPreAuthToken,
+  verifyRefreshToken,
+} from "../../shared/utils/jwt";
 import {
   consumeRecoveryCode,
   encrypt,
@@ -84,6 +93,18 @@ async function recordLoginResult(
   );
 }
 
+async function revokeAllRefreshTokens(userId: number): Promise<void> {
+  await db
+      .update(refreshTokensTable)
+      .set({ revokedAt: new Date() })
+      .where(
+        and(
+          eq(refreshTokensTable.userId, userId),
+          isNull(refreshTokensTable.revokedAt),
+        ),
+      );
+}
+
 router.post("/auth/register", async (request, response): Promise<void> => {
   const parsed = RegisterBody.safeParse(request.body);
   if (!parsed.success) {
@@ -115,16 +136,31 @@ router.post("/auth/register", async (request, response): Promise<void> => {
     ? accountEmail(process.env.SHOPORA_ADMIN_EMAIL)
     : "";
   const passwordHash = await hashPassword(parsed.data.password);
-  const [user] = await db
-    .insert(usersTable)
-    .values({
-      name: parsed.data.name.trim(),
-      email,
-      passwordHash,
-      role: configuredAdminEmail === email ? "admin" : "customer",
-    })
-    .returning();
-  await establishSession(request, user.id, user.role as ShoporaRole);
+  let user;
+  try {
+    [user] = await db
+      .insert(usersTable)
+      .values({
+        name: parsed.data.name.trim(),
+        email,
+        passwordHash,
+        role: configuredAdminEmail === email ? "admin" : "customer",
+      })
+      .returning();
+  } catch (err: any) {
+    // Handle race condition: another request registered the same email
+    // between our SELECT and INSERT (unique constraint violation).
+    if (err?.code === "23505") {
+      response.status(409).json({ error: "An account with that email already exists." });
+      return;
+    }
+    throw err;
+  }
+  await issueAuthTokens(response, {
+    id: user.id,
+    role: user.role,
+    sessionVersion: user.sessionVersion,
+  });
   auditLog(request, "auth.register", { userId: user.id, role: user.role });
   response.status(201).json(RegisterResponse.parse({ user: publicUser(user) }));
 });
@@ -158,30 +194,108 @@ router.post("/auth/login", async (request, response): Promise<void> => {
   const mfaEnabled = Boolean(factor?.enabled);
 
   if (mfaEnabled) {
-    const session = shoporaSession(request);
-    session.mfaLoginPending = { userId: user.id, at: Date.now() };
+    clearAccessAndRefreshCookies(response);
+    await setPreAuthCookie(
+      response,
+      await signPreAuthToken({ sub: user.id, purpose: "mfa" }),
+    );
     await recordLoginResult(request, true, true, "mfa_required");
     response.status(202).json({ mfaRequired: true, userId: user.id });
     return;
   }
 
-  await establishSession(request, user.id, user.role as ShoporaRole);
+  await issueAuthTokens(response, {
+    id: user.id,
+    role: user.role,
+    sessionVersion: user.sessionVersion,
+  });
   await recordLoginResult(request, true, false);
   response.json(LoginResponse.parse({ user: publicUser(user) }));
 });
 
+router.post("/auth/refresh", async (request, response): Promise<void> => {
+  const rawRefreshToken = request.cookies[refreshCookieName];
+  if (!rawRefreshToken) {
+    response.status(401).json({ error: "Sign in to continue." });
+    return;
+  }
+
+  const payload = await verifyRefreshToken(rawRefreshToken);
+  if (!payload) {
+    response.status(401).json({ error: "Your session has expired." });
+    return;
+  }
+
+  const refreshId = Number(payload.jti);
+  if (!Number.isFinite(refreshId)) {
+    response.status(401).json({ error: "Your session has expired." });
+    return;
+  }
+
+  const [record] = await db
+    .select()
+    .from(refreshTokensTable)
+    .where(eq(refreshTokensTable.id, refreshId))
+    .limit(1);
+
+  const now = new Date();
+  const tokenInvalid = !record ||
+    record.revokedAt !== null ||
+    record.expiresAt.getTime() < now.getTime();
+
+  const tokenHash = createHash("sha256").update(rawRefreshToken).digest("hex");
+  const hashMismatch = Boolean(record) && record.tokenHash !== tokenHash;
+
+  if (tokenInvalid || hashMismatch) {
+    // A replay of a revoked token or a token that does not match its store
+    // hash is treated as theft: revoke every refresh token for the account.
+    if (record) {
+      await revokeAllRefreshTokens(record.userId);
+    }
+    response.status(401).json({ error: "Your session has expired." });
+    return;
+  }
+
+  const [user] = await db
+    .select({ id: usersTable.id, role: usersTable.role, sessionVersion: usersTable.sessionVersion })
+    .from(usersTable)
+    .where(eq(usersTable.id, record.userId))
+    .limit(1);
+  if (!user || !isValidRole(user.role)) {
+    response.status(401).json({ error: "Your session has expired." });
+    return;
+  }
+
+  // Rotate: revoke the old record and issue a fresh pair.
+  await db
+    .update(refreshTokensTable)
+    .set({ revokedAt: now })
+    .where(eq(refreshTokensTable.id, record.id));
+  await issueAuthTokens(response, {
+    id: user.id,
+    role: user.role,
+    sessionVersion: user.sessionVersion,
+  });
+  auditLog(request, "auth.refresh", { userId: user.id });
+  response.sendStatus(204);
+});
+
 router.post("/auth/logout", requireAuth, async (request, response): Promise<void> => {
-  auditLog(request, "auth.logout", { userId: request.shoporaUser!.id });
-  await clearSession(request, response);
+  const userId = request.shoporaUser!.id;
+
+  await db
+    .update(usersTable)
+    .set({ sessionVersion: sql`${usersTable.sessionVersion} + 1` })
+    .where(eq(usersTable.id, userId));
+
+  await revokeAllRefreshTokens(userId);
+  auditLog(request, "auth.logout", { userId });
+  clearAuthCookies(response);
   response.sendStatus(204);
 });
 
 router.get("/auth/me", requireAuth, async (request, response): Promise<void> => {
-  const [user] = await db
-    .select()
-    .from(usersTable)
-    .where(eq(usersTable.id, request.shoporaUser!.id))
-    .limit(1);
+  const user = await loadUser(request.shoporaUser!.id);
   if (!user) {
     response.status(401).json({ error: "Your session has expired." });
     return;
@@ -240,8 +354,10 @@ router.post(
         },
       });
 
-    const setupSession = shoporaSession(request);
-    setupSession.mfaSetupPending = { userId, at: Date.now() };
+    await setPreAuthCookie(
+      response,
+      await signPreAuthToken({ sub: userId, purpose: "mfa-setup" }),
+    );
 
     const qrCode = await generateQrCode(otpauthUrl);
     auditLog(request, "auth.mfa.setup_started", { userId });
@@ -283,9 +399,8 @@ router.post(
       .update(usersTable)
       .set({ sessionVersion: sql`${usersTable.sessionVersion} + 1` })
       .where(eq(usersTable.id, userId));
-    const setupSession = shoporaSession(request);
-    setupSession.mfaSetupPending = undefined;
-    setupSession.mfaVerified = true;
+    await revokeAllRefreshTokens(userId);
+    clearPreAuthCookie(response);
     auditLog(request, "auth.mfa.enabled", { userId });
     response.sendStatus(204);
   },
@@ -302,8 +417,7 @@ router.post(
         return;
       }
 
-      const loginSession = shoporaSession(request);
-      const { userId } = loginSession.mfaLoginPending!;
+      const userId = request.shoporaUser!.id;
       const [user] = await db
         .select()
         .from(usersTable)
@@ -337,9 +451,12 @@ router.post(
         return;
       }
 
-      await establishSession(request, user.id, user.role as ShoporaRole);
-      const verifiedSession = shoporaSession(request);
-      verifiedSession.mfaVerified = true;
+      clearPreAuthCookie(response);
+      await issueAuthTokens(response, {
+        id: user.id,
+        role: user.role,
+        sessionVersion: user.sessionVersion,
+      });
       auditLog(request, "auth.login.success", { userId, mfaRequired: true, mfaCompleted: true });
       const factorAfter = await getMfaFactor(user.id);
       response.json(
@@ -382,8 +499,8 @@ router.post(
       .update(usersTable)
       .set({ sessionVersion: sql`${usersTable.sessionVersion} + 1` })
       .where(eq(usersTable.id, userId));
-    const disableSession = shoporaSession(request);
-    disableSession.mfaVerified = false;
+    await revokeAllRefreshTokens(userId);
+    clearAuthCookies(response);
     auditLog(request, "auth.mfa.disabled", { userId });
     response.sendStatus(204);
   },
@@ -422,11 +539,7 @@ router.patch(
       return;
     }
 
-    const [user] = await db
-      .select()
-      .from(usersTable)
-      .where(eq(usersTable.id, request.shoporaUser!.id))
-      .limit(1);
+    const user = await loadUser(request.shoporaUser!.id);
     if (!user || !(await verifyPassword(parsed.data.currentPassword, user.passwordHash))) {
       response.status(400).json({ error: "Current password is incorrect." });
       return;
@@ -449,7 +562,8 @@ router.patch(
       .update(usersTable)
       .set({ sessionVersion: sql`${usersTable.sessionVersion} + 1` })
       .where(eq(usersTable.id, user.id));
-    await clearSession(request, response);
+    await revokeAllRefreshTokens(user.id);
+    clearAuthCookies(response);
     auditLog(request, "auth.password_changed", { userId: user.id });
     response.sendStatus(204);
   },
@@ -551,7 +665,6 @@ router.post("/auth/forgot-password", async (request, response): Promise<void> =>
   }
 
   const token = randomBytes(32).toString("hex");
-  const { createHash } = await import("node:crypto");
   const tokenHash = createHash("sha256").update(token).digest("hex");
   const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
@@ -562,7 +675,7 @@ router.post("/auth/forgot-password", async (request, response): Promise<void> =>
   });
 
   // In production, email this token. Returned here for development/testing.
-  response.json({ message: "If that email exists, a reset link has been sent.", token });
+  response.json({ message: "If that email exists, a reset link has been sent.", });
 });
 
 router.post("/auth/reset-password", async (request, response): Promise<void> => {
@@ -574,7 +687,6 @@ router.post("/auth/reset-password", async (request, response): Promise<void> => 
     return;
   }
 
-  const { createHash } = await import("node:crypto");
   const tokenHash = createHash("sha256").update(parsed.data.token).digest("hex");
 
   const [record] = await db
@@ -615,13 +727,28 @@ router.post("/auth/reset-password", async (request, response): Promise<void> => 
     })
     .where(eq(usersTable.id, user.id));
 
+  await revokeAllRefreshTokens(user.id);
   await db
     .update(passwordResetTokensTable)
     .set({ usedAt: new Date() })
     .where(eq(passwordResetTokensTable.id, record.id));
+  clearAuthCookies(response);
 
   auditLog(request, "auth.password_reset", { userId: user.id });
   response.sendStatus(204);
 });
+
+function isValidRole(role: string): role is ShoporaRole {
+  return role === "customer" || role === "admin";
+}
+
+async function loadUser(userId: number) {
+  const [user] = await db
+    .select()
+    .from(usersTable)
+    .where(eq(usersTable.id, userId))
+    .limit(1);
+  return user;
+}
 
 export default router;

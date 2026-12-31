@@ -51,10 +51,6 @@ export default defineConfig({
     strictPort: true,
     host: '0.0.0.0',
     allowedHosts: true,
-       headers: {
-    'X-Frame-Options': 'SAMEORIGIN',
-    'Content-Security-Policy': "frame-ancestors 'self'",
-  },
     fs: {
       strict: true,
     },
@@ -69,9 +65,5 @@ export default defineConfig({
     port,
     host: '0.0.0.0',
     allowedHosts: true,
-       headers: {
-    'X-Frame-Options': 'SAMEORIGIN',
-    'Content-Security-Policy': "frame-ancestors 'self'",
-  },
   },
 });
